@@ -1,36 +1,48 @@
-# MemeSense
+# MemeSense · 中文表情包数据集工具
 
-面向中文表情包的语义理解与 QQ 群聊应用项目。按数据准备 → 人工标注 → 图像 / 文本 / 多模态实验 → 推理 → 群聊应用组织代码。
+从一批表情包原图出发，用 pHash 找出可能共用模板的图片，在本地网页中复核分组、标注交流意图，最后按模板划分训练集、验证集和测试集。这样，同一底图配上不同文字的样本可以留在同一集合里，减少跨集合泄漏。
 
-## 当前状态
+**当前可用范围**是从原图索引到数据集审计。OCR、模型训练与推理、DeepSeek 和 QQ 群聊接入仍处于接口或设计阶段。仓库提供工具、配置示例和测试，原图、人工标签、模型权重及实验结果需另行准备。
 
-当前已实现原图索引、pHash 候选分组、模板人工复核、交流意图标注、CSV 校验导入、按模板划分及统计审计。OCR、模型训练、模型推理、DeepSeek 和 QQ 接入仍为未实现接口，不属于当前数据集流程。
+[数据集构建指南](docs/dataset_workflow.md) · [二次复核](docs/second_review_import.md) · [辅助复核](docs/assisted_review_import.md) · [采纳人工标签](docs/adopt_human_labels.md)
 
-完整操作指南：[数据集构建操作指南](docs/dataset_workflow.md)。首次操作请按指南顺序执行，包含正式/测试路径配置、人工下载步骤、每一步输入输出、重跑规则和错误处理。
+## 生成第一张复核页
 
-## 仓库内容
-
-本仓库包含源码、脚本、配置示例、文档和测试。原始图片、人工标注结果、实验输出、模型权重、虚拟环境以及真实 `.env` 配置仅保存在本机，不随 Git 上传。克隆后请按数据集构建操作指南准备数据；`data/`、`outputs/` 和 `checkpoints/` 中仅保留目录占位文件。
-
-补充流程说明：[二次复核导入](docs/second_review_import.md)、[辅助复核导入](docs/assisted_review_import.md)、[采纳人工标签](docs/adopt_human_labels.md)。
-
-机器人设计参考本机 Codex 聊天「qq机器人大肥鱼提示词」：DeepSeek + NapCatQQ / OneBot v11，默认仅被 @ 时回复，按群隔离上下文，后续支持白名单、冷却、管理命令和并发限制。详见 [机器人设计](docs/bot_design.md)。
-
-## 安装与检查
-
-需要 Python 3.11+。在项目根目录执行（PowerShell）：
+使用 Python 3.11 或更高版本，在项目根目录打开 PowerShell。
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
 python -m pip install -e .
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests -p 'test_prepare_data.py' -v
 ```
+
+在全新工作目录中，将几张图片放进 `data/raw/images/`，最好包括两张相同底图的变体。已有正式数据时，先按[操作指南](docs/dataset_workflow.md)设置独立测试路径，避免混入正式索引。
+
+```powershell
+python scripts/prepare_data.py
+python scripts/deduplicate.py
+python scripts/build_review_page.py
+```
+
+打开 `outputs/template_review.html`，核对候选模板。pHash 只衡量视觉相似度，分组仍需人工确认。**刷新或关闭页面前，先导出 CSV 并确认下载成功。**
+
+## 从复核到划分
+
+| 阶段 | 操作 | 得到的结果 |
+| --- | --- | --- |
+| 模板复核 | 用 [import_reviewed.py](scripts/import_reviewed.py) 先执行 `--check-only`，再正式导入 | `meme_index_reviewed.csv` |
+| 意图标注 | 用 [build_annotation_page.py](scripts/build_annotation_page.py) 生成网页，逐条标注并下载 CSV | 浏览器导出的标注文件 |
+| 标注导入 | 用 [import_annotations.py](scripts/import_annotations.py) 校验后导入 | `meme_index_annotated.csv` |
+| 模板划分 | 运行 [split_dataset.py](scripts/split_dataset.py)，默认排除无法判断的样本 | 三份集合、排除清单和划分报告 |
+| 独立审计 | 运行 [dataset_report.py](scripts/dataset_report.py) 重新核对各集合 | HTML 和 JSON 报告 |
+
+首次构建请按指南顺序执行。下方各节保留默认路径、命令示例和错误处理，带自定义参数的例子与默认命令按需选用。
 
 ## 数据流程
 
-当前阶段覆盖数据集构建至划分和统计审计，不执行 OCR、训练、QQ Bot 或 LLM 调用。以下各节为功能速查，完整执行顺序见上方操作指南。
+<details>
+<summary>图片索引、文件变动与重跑规则</summary>
 
 将图片放入 `data/raw/images/`，支持 jpg、jpeg、png、webp（含大写扩展名和子目录），运行：
 
@@ -52,9 +64,14 @@ python scripts/prepare_data.py --input data/raw/images --output data/interim/mem
 - 空目录生成仅含表头的 CSV。旧 CSV 编号重复或缺少必要字段时停止，避免覆盖异常索引。
 - CSV 使用 UTF-8 BOM 方便 Windows 打开；先写临时文件再替换旧索引。请勿同时运行多个索引进程，也不要删除旧 CSV 后期待保留原编号。
 
-此前 `scan/split` 子命令已被当前 CSV 入口替代；已有 `src/memesense/data/` 工具保留，未进行目录重构。旧标注规范与 notebook 面向早期 JSONL 格式，暂不用于当前 CSV 流程。数据和输出默认不进入 Git。
+旧标注规范与 notebook 使用早期 JSONL 格式。当前流程使用 CSV，数据和输出默认不进入 Git。
+
+</details>
 
 ## pHash 近重复检测与人工复核
+
+<details>
+<summary>pHash 阈值和候选模板</summary>
 
 生成图片索引后运行：
 
@@ -81,7 +98,12 @@ python scripts/deduplicate.py --threshold 4
 - 当前沿用索引中的 pHash，不检查图片是否已丢失或更改。请先更新索引，再结合原图人工复核。
 - 简单两两比较的时间复杂度为 O(n²)，相似对很多时内存也会增加，适合当前原型规模。未引入新依赖或数据库。
 
+</details>
+
 ## 本地 HTML 人工复核页
+
+<details>
+<summary>在浏览器中调整模板并导出 CSV</summary>
 
 生成候选分组后执行：
 
@@ -106,7 +128,12 @@ python scripts/build_review_page.py
 
 导出采用 UTF-8 BOM 和标准 CSV 引号转义，保留中文、逗号、双引号及换行。编辑仅存于页面内存，刷新或关闭前请导出并确认下载成功。要继续复核，可将下载文件作为 `build_review_page.py --input` 的输入重新生成页面；修改后的 template_id 将用于重新分组，已有复核状态会保留。不要把浏览器下载文件手动保存到原索引路径。
 
+</details>
+
 ## 复核 CSV 校验与导入
+
+<details>
+<summary>检查复核结果并保存已复核索引</summary>
 
 先只校验浏览器下载的文件（不会创建输出）：
 
@@ -131,7 +158,12 @@ python scripts/import_reviewed.py --input "下载目录/meme_index_reviewed_时�
 - CSV 表头、行宽、路径和编号异常会报错，记录行号指 CSV 记录结束的物理行号（多行字段可能占多行）。校验失败不会生成已复核索引。
 - 保留导出行顺序、所有字段和中文内容。程序只读取 CSV，不打开或修改原图。已复核索引是格式及来源校验通过的人工结果，不代表自动验证了视觉分组正确性。
 
+</details>
+
 ## 交流意图人工标注
+
+<details>
+<summary>填写意图标签、备注与不确定项</summary>
 
 `configs/labels.yaml` 已从早期情绪示例改为交流意图单标签初稿 `intent-draft-v1`，含标签编号及中文解释。当前标签包括赞同、反对、调侃、安慰、请求、问候、感谢、道歉、回应、其他和无法判断。修改分类或含义时更新 `version`；正式标注前应通过小样本试标进一步讨论边界。
 
@@ -152,7 +184,12 @@ python scripts/build_annotation_page.py --input data/processed/meme_index_review
 
 独立测试可运行 `python tests/browser_annotation_smoke.py`（依赖已有测试目录和可选 Playwright / Edge）；所有产物写入新的 `outputs/annotation_smoke_*/`。
 
+</details>
+
 ## 意图标注 CSV 校验与导入
+
+<details>
+<summary>检查标签版本并保存标注索引</summary>
 
 先校验导出文件，检查合法的未完成项而不写入：
 
@@ -179,7 +216,12 @@ python scripts/import_annotations.py --input "标注结果.csv"
 
 完整浏览器续标与导入验收：`python tests/browser_annotation_import_smoke.py`。需要已有独立测试目录及可选 Playwright / Edge；在浏览器中完成剩余 4 张无语境图片的 uncertain 标注和备注，实际下载 CSV，验证校验、导入、拒绝覆盖及重新载入。新产物仅保存在 `outputs/browser_annotation_import_*/`，保留之前的标注和原文件。
 
+</details>
+
 ## 按模板划分 train / val / test
+
+<details>
+<summary>按模板分组，处理 uncertain 样本</summary>
 
 从已标注索引生成 CSV 清单，不移动或复制原图：
 
@@ -199,7 +241,12 @@ python scripts/split_dataset.py --input "已标注索引.csv" --output-dir outpu
 
 仅接受 sample_id 唯一、模板已复核、标注完整、标签与版本合法的索引。划分不验证来源溯源，因此应使用 `import_annotations.py` 产出的索引。独立验收运行 `python tests/template_split_smoke.py`：保留之前测试数据标签，同时验证默认全排除和显式 include 的无泄漏分组。
 
+</details>
+
 ## 数据集统计与划分审计
+
+<details>
+<summary>检查样本遗漏、重复与模板泄漏</summary>
 
 ```powershell
 python scripts/dataset_report.py --input "已标注索引.csv" --splits-dir "划分目录" --output-dir "新的报告目录"
@@ -215,7 +262,16 @@ python scripts/dataset_report.py --input "已标注索引.csv" --splits-dir "划
 
 浏览器显示验收：`python tests/browser_dataset_report_smoke.py`，使用已有三份独立报告及可选 Playwright / Edge，实际打开页面并按来源 CSV 逐格核对计数、标签及泄漏提示，保存桌面/移动端截图和验收报告到新的 `outputs/browser_dataset_report_*/`，不改动原报告。
 
+</details>
+
+## 测试范围
+
+上面的索引测试使用临时图片。运行完整套件可执行 `python -m unittest discover -s tests -v`。其中 [辅助复核测试](tests/test_assisted_review_import.py) 还会读取 `outputs/` 下的历史批次数据，包括 `labels.yaml`。这些文件没有随仓库分发，全新克隆运行该组测试会遇到 `FileNotFoundError`。请在有原始批次的环境中复测该组用例。
+
 ## 独立浏览器验收
+
+<details>
+<summary>用合成数据验证复核和导入</summary>
 
 可选安装测试工具后，使用本机 Edge 跑完整流程：
 
@@ -236,6 +292,8 @@ python tests/browser_review_import_smoke.py --fixture-run outputs/review_smoke_n
 
 将路径替换为先前验收生成的目录。此脚本只适用于上述合成数据：在浏览器中将演示拆出的 M0002 恢复为 T0001，确认全部测试样本，下载 CSV，并验证只校验不写入、正式导入成功、重复导入拒绝覆盖。所有新产物保存在新的 `outputs/review_import_smoke_*/` 中，不改变先前测试目录或正式数据。
 
+</details>
+
 ## 模块与后续实现
 
 | 目录 | 用途 |
@@ -252,4 +310,4 @@ python tests/browser_review_import_smoke.py --fixture-run outputs/review_smoke_n
 
 训练与评估脚本支持 `--help`，实际执行会明确报告尚未实现。下一步应先确认标签体系和数据规模，再选择 OCR 引擎及模型；目前未预设深度学习框架或自动下载权重。
 
-`.env.example` 记录未来机器人所需配置，复制为 `.env` 后填写；当前骨架不读取密钥或连接外部服务。不要提交真实 API Key。
+[机器人设计](docs/bot_design.md)说明后续的群聊接入方案。`.env.example` 记录未来机器人所需配置，复制为 `.env` 后填写；当前骨架不读取密钥或连接外部服务。不要提交真实 API Key。
