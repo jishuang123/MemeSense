@@ -8,13 +8,13 @@
 
 ## 生成第一张复核页
 
-使用 Python 3.11 或更高版本，在项目根目录打开 PowerShell。
+使用 Python 3.11 或更高版本，在项目根目录打开 PowerShell。完整测试还需安装 Node.js 并确保 `node` 命令可用，否则会跳过一项 JavaScript 导出测试。
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e .
-python -m unittest discover -s tests -p 'test_prepare_data.py' -v
+python -m unittest discover -s tests -v
 ```
 
 在全新工作目录中，将几张图片放进 `data/raw/images/`，最好包括两张相同底图的变体。已有正式数据时，先按[操作指南](docs/dataset_workflow.md)设置独立测试路径，避免混入正式索引。
@@ -266,7 +266,9 @@ python scripts/dataset_report.py --input "已标注索引.csv" --splits-dir "划
 
 ## 测试范围
 
-上面的索引测试使用临时图片。运行完整套件可执行 `python -m unittest discover -s tests -v`。其中 [辅助复核测试](tests/test_assisted_review_import.py) 还会读取 `outputs/` 下的历史批次数据，包括 `labels.yaml`。这些文件没有随仓库分发，全新克隆运行该组测试会遇到 `FileNotFoundError`。请在有原始批次的环境中复测该组用例。
+安装依赖后即可运行上面的完整单元测试，无需下载原图或历史标注。[辅助复核测试](tests/test_assisted_review_import.py) 在临时目录生成 7 批合成样本，同时验证首批和后续批次的两种文件布局、标签版本、未完成审核检查和重复导入保护。
+
+单独复测辅助复核可运行 `python -m unittest discover -s tests -p 'test_assisted_review_import.py' -v`。[实际导入](docs/assisted_review_import.md) 仍需对应的原始基线、审核队列、标签配置和预标文件。下方的独立浏览器验收需另行运行。
 
 ## 独立浏览器验收
 
